@@ -452,11 +452,15 @@ void InspectableWebContents::ShowDevTools(bool activate) {
 void InspectableWebContents::CloseDevTools() {
   if (GetDevToolsWebContents()) {
     frontend_loaded_ = false;
+    embedder_message_dispatcher_.reset();
     if (managed_devtools_web_contents_) {
       view_->CloseDevTools();
-      managed_devtools_web_contents_.reset();
+      content::GetUIThreadTaskRunner({})->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](std::unique_ptr<content::WebContents> web_contents) {},
+              std::move(managed_devtools_web_contents_)));
     }
-    embedder_message_dispatcher_.reset();
     if (!is_guest())
       web_contents_->Focus();
   }
@@ -551,8 +555,18 @@ void InspectableWebContents::CloseWindow() {
 void InspectableWebContents::LoadCompleted() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
+  if (!GetDevToolsWebContents())
+    return;
+
   frontend_loaded_ = true;
-  if (managed_devtools_web_contents_)
+
+  // For detached devtools (`!can_dock_`), `SetIsDocked` below will create the
+  // detached widget and show devtools in it; calling `ShowDevTools` here would
+  // briefly show devtools in the parent window's docked view only to tear it
+  // down moments later, which on Linux/Aura trips a focus controller DCHECK
+  // (the focused devtools webview is no longer contained by the active window
+  // by the time focus actually settles).
+  if (managed_devtools_web_contents_ && can_dock_)
     view_->ShowDevTools(activate_);
 
   // If the devtools can dock, "SetIsDocked" will be called by devtools itself.
